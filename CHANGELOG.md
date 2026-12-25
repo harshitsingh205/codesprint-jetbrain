@@ -2,6 +2,10 @@
 
 All notable changes to CodeSprint for JetBrains IDEs are documented here.
 
+## 1.1.1
+
+- Replaced experimental list cell renderer helper in Settings with a standard Swing DefaultListCellRenderer for zero compatibility warnings across all IDE versions (2023.3 through latest).
+
 ## 1.1.0
 
 - Added a timestamp-based Stopwatch mode alongside Pomodoro, accessible from a modern segmented switcher directly below the greeting.

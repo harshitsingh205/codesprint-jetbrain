@@ -9,7 +9,9 @@ import com.intellij.ui.dsl.builder.bindIntValue
 import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.panel
-import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
+import java.awt.Component
+import javax.swing.DefaultListCellRenderer
+import javax.swing.JList
 
 /** Settings | Tools | CodeSprint. Values are bound straight to the persistent bean. */
 class CodeSprintConfigurable : BoundSearchableConfigurable("CodeSprint", "com.codesprint.ide.settings") {
@@ -51,7 +53,7 @@ class CodeSprintConfigurable : BoundSearchableConfigurable("CodeSprint", "com.co
                 row("Display reminders in:") {
                     comboBox(
                         MotivationalDisplay.values().toList(),
-                        textListCellRenderer { it?.label ?: "" },
+                        MotivationalDisplayRenderer(),
                     ).bindItem(
                         { MotivationalDisplay.values().firstOrNull { it.name == bean.motivationalDisplay } },
                         { bean.motivationalDisplay = (it ?: MotivationalDisplay.STATUS_BAR).name },
@@ -64,5 +66,20 @@ class CodeSprintConfigurable : BoundSearchableConfigurable("CodeSprint", "com.co
     override fun apply() {
         super.apply()
         CodeSprintSettings.getInstance().notifyChanged()
+    }
+}
+
+/** Standard Swing renderer avoiding both deprecated (2026+) and experimental (2023.3) platform helpers. */
+private class MotivationalDisplayRenderer : DefaultListCellRenderer() {
+    override fun getListCellRendererComponent(
+        list: JList<*>?,
+        value: Any?,
+        index: Int,
+        isSelected: Boolean,
+        cellHasFocus: Boolean,
+    ): Component {
+        super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
+        text = (value as? MotivationalDisplay)?.label.orEmpty()
+        return this
     }
 }
