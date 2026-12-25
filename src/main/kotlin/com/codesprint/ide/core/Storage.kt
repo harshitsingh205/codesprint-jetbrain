@@ -28,6 +28,36 @@ class TimerBean {
     }
 }
 
+class StopwatchLapBean {
+    var index: Int = 0
+    var lapMs: Long = 0
+    var totalMs: Long = 0
+}
+
+class StopwatchBean {
+    var status: String = TimerStatus.IDLE.name
+    var elapsedMs: Long = 0
+    var segmentStartedAt: Long = 0
+    var sessionStartedAt: Long = 0
+    var laps: MutableList<StopwatchLapBean> = mutableListOf()
+
+    companion object {
+        fun from(state: StopwatchState) = StopwatchBean().also {
+            it.status = state.status.name
+            it.elapsedMs = state.elapsedMs
+            it.segmentStartedAt = state.segmentStartedAt ?: 0
+            it.sessionStartedAt = state.sessionStartedAt ?: 0
+            it.laps = state.laps.map { lap ->
+                StopwatchLapBean().also { b ->
+                    b.index = lap.index
+                    b.lapMs = lap.lapMs
+                    b.totalMs = lap.totalMs
+                }
+            }.toMutableList()
+        }
+    }
+}
+
 class DayBean {
     var key: String = ""
     var focusMs: Long = 0
@@ -87,6 +117,42 @@ object StorageCodec {
             focusSinceLongBreak = cycle,
         )
     }
+
+    /**
+     * Validates stored stopwatch data. Malformed or out-of-range values yield null so the
+     * caller falls back to a clean idle stopwatch instead of failing on corrupted storage.
+     */
+    fun restoreStopwatch(bean: StopwatchBean?, now: Long): StopwatchState? {
+        if (bean == null) return null
+        val status = statusOrNull(bean.status) ?: return null
+        if (status == TimerStatus.IDLE) return StopwatchEngine.idleStopwatchState()
+        if (bean.elapsedMs < 0 || bean.elapsedMs > StopwatchEngine.MAX_ELAPSED_MS) return null
+
+        var segment: Long? = null
+        if (status == TimerStatus.RUNNING) {
+            if (bean.segmentStartedAt <= 0) return null
+            segment = minOf(bean.segmentStartedAt, now)
+        }
+        val started = if (bean.sessionStartedAt > 0) minOf(bean.sessionStartedAt, now) else segment ?: now
+        val laps = bean.laps.mapNotNull { lap ->
+            if (lap.index <= 0 || lap.lapMs < 0 || lap.totalMs < lap.lapMs || lap.totalMs > StopwatchEngine.MAX_ELAPSED_MS) {
+                null
+            } else {
+                StopwatchLap(lap.index, lap.lapMs, lap.totalMs)
+            }
+        }.let { if (it.size > StopwatchEngine.MAX_LAPS) it.takeLast(StopwatchEngine.MAX_LAPS) else it }
+
+        return StopwatchState(
+            status = status,
+            elapsedMs = bean.elapsedMs,
+            segmentStartedAt = segment,
+            sessionStartedAt = started,
+            laps = laps,
+        )
+    }
+
+    fun restoreTab(name: String?): DashboardTab =
+        DashboardTab.values().firstOrNull { it.name == name } ?: DashboardTab.POMODORO
 
     fun historyToBean(history: History): HistoryBean = HistoryBean().also { bean ->
         bean.totalSessions = history.totalSessions

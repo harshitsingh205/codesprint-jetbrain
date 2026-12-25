@@ -1,26 +1,29 @@
 package com.codesprint.ide.ui
 
 import com.codesprint.ide.actions.ModeSwitcher
+import com.codesprint.ide.core.DashboardTab
 import com.codesprint.ide.core.SessionMode
 import com.codesprint.ide.core.Settings
+import com.codesprint.ide.core.StopwatchLap
 import com.codesprint.ide.core.TimeUtil
 import com.codesprint.ide.core.TimerStatus
 import com.codesprint.ide.core.ViewModelBuilder
-import com.codesprint.ide.settings.CodeSprintConfigurable
 import com.codesprint.ide.service.MotivationService
 import com.codesprint.ide.service.TimerService
+import com.codesprint.ide.settings.CodeSprintConfigurable
 import com.codesprint.ide.state.CodeSprintData
 import com.codesprint.ide.state.CodeSprintSettings
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.VerticalFlowLayout
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
@@ -38,6 +41,7 @@ import javax.swing.JToggleButton
 import javax.swing.Scrollable
 import javax.swing.SpinnerNumberModel
 import javax.swing.SwingConstants
+import javax.swing.Timer
 
 /** Vertical column that always matches the width of the tool window (no horizontal scrolling). */
 private class ScrollableColumn : JPanel(VerticalFlowLayout(VerticalFlowLayout.TOP, 0, JBUI.scale(10), true, false)), Scrollable {
@@ -58,9 +62,12 @@ private fun iconButton(icon: Icon, tooltip: String, onClick: () -> Unit) = JButt
 }
 
 /**
- * The CodeSprint dashboard: timer, daily goal, statistics, weekly chart and a daily
- * reminder. It holds no business logic. Everything shown comes from
- * [ViewModelBuilder], and every user action is forwarded to [TimerService].
+ * The CodeSprint dashboard: Stopwatch and Pomodoro timers, daily goal, statistics,
+ * weekly chart and a daily reminder. Shows a smooth loading skeleton during initial
+ * mount before revealing the hydrated dashboard.
+ *
+ * It holds no business logic. Everything shown comes from [ViewModelBuilder] and
+ * [TimerService], and every user action is forwarded to [TimerService].
  *
  * Threading: UI thread only.
  */
@@ -71,12 +78,32 @@ class DashboardPanel(private val project: Project) : Disposable {
     private val data = CodeSprintData.getInstance()
 
     private var updating = false
+    private var loaded = false
+    private var disposed = false
+    private var revealTimer: Timer? = null
+    private var lastLaps: List<StopwatchLap> = emptyList()
 
-    // header / welcome
+    // root skeleton <-> content deck
+    private val rootLayout = CardLayout()
+    private val rootPanel = JPanel(rootLayout).apply { isOpaque = false }
+    private val skeleton = DashboardSkeletonPanel()
+
+    // header / welcome / switcher
     private val greeting = JBLabel("Welcome").apply { font = font.deriveFont(Font.BOLD, JBUI.scale(15).toFloat()) }
     private val welcomeSub = WrappedText(muted = true)
+    private val modeSwitcher = SegmentedToggle(
+        items = listOf(
+            DashboardTab.STOPWATCH to "Stopwatch",
+            DashboardTab.POMODORO to "Pomodoro",
+        ),
+        initial = service.activeTab,
+    ) { tab -> service.setActiveTab(tab) }
 
-    // timer
+    // timer card deck (Stopwatch | Pomodoro)
+    private val timerDeckLayout = CardLayout()
+    private val timerDeck = JPanel(timerDeckLayout).apply { isOpaque = false }
+
+    // Pomodoro controls
     private val modeButtons = mapOf(
         SessionMode.FOCUS to JToggleButton("Focus"),
         SessionMode.SHORT_BREAK to JToggleButton("Short"),
@@ -87,6 +114,32 @@ class DashboardPanel(private val project: Project) : Disposable {
     private val toggleButton = JButton("Start", AllIcons.Actions.Execute)
     private val resetButton = JButton("Reset", AllIcons.Actions.Rollback)
     private val dots = DotsComponent()
+
+    // Stopwatch controls
+    private val stopwatchHeaderLeft = mutedLabel("Elapsed time")
+    private val stopwatchHeaderRight = mutedLabel("")
+    private val stopwatchRing = RingComponent()
+    private val stopwatchStatus = mutedLabel("Ready to start").apply { horizontalAlignment = SwingConstants.CENTER }
+    private val stopwatchToggleButton = JButton("Start", AllIcons.Actions.Execute)
+    private val stopwatchLapButton = JButton("Lap", AllIcons.General.Add)
+    private val stopwatchSaveButton = JButton("Save", AllIcons.Actions.Checked)
+    private val stopwatchResetButton = JButton("Reset", AllIcons.Actions.Rollback)
+    private val lapsContainer = JPanel(VerticalFlowLayout(VerticalFlowLayout.TOP, 0, JBUI.scale(4), true, false)).apply {
+        isOpaque = false
+    }
+    private val lapsScroll = JBScrollPane(
+        lapsContainer,
+        JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+        JScrollPane.HORIZONTAL_SCROLLBAR_NEVER,
+    ).apply {
+        border = JBUI.Borders.customLine(Palette.cardLine, 1, 0, 0, 0)
+        isOpaque = false
+        viewport.isOpaque = false
+        preferredSize = Dimension(JBUI.scale(180), JBUI.scale(96))
+        maximumSize = Dimension(Int.MAX_VALUE, JBUI.scale(116))
+        isVisible = false
+        accessibleContext.accessibleName = "Recorded stopwatch laps"
+    }
 
     // goal
     private val goalDone = JBLabel("0m").apply { font = font.deriveFont(Font.BOLD) }
@@ -117,22 +170,56 @@ class DashboardPanel(private val project: Project) : Disposable {
     val component: JComponent
 
     init {
-        component = buildUi()
-        service.addListener(this) { refresh() }
-        motivation.addListener(this) { refresh() }
-        settings.addListener(this) { refresh() }
+        val content = buildContent()
+        rootPanel.add(skeleton, CARD_SKELETON)
+        rootPanel.add(content, CARD_CONTENT)
+        rootLayout.show(rootPanel, CARD_SKELETON)
+        component = rootPanel
+
+        service.addListener(this) { if (loaded) refresh() }
+        motivation.addListener(this) { if (loaded) refresh() }
+        settings.addListener(this) { if (loaded) refresh() }
         component.addHierarchyListener { e ->
-            if ((e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L && component.isShowing) refresh()
+            if ((e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L) {
+                if (component.isShowing) {
+                    if (!loaded) startInitialLoad() else refresh()
+                } else if (!loaded) {
+                    skeleton.stopAnimation()
+                }
+            }
         }
+        if (component.isShowing) startInitialLoad()
+    }
+
+    private fun startInitialLoad() {
+        if (loaded || disposed) return
+        skeleton.startAnimation()
+        if (revealTimer != null) return
+        revealTimer = Timer(INITIAL_SKELETON_MS) {
+            revealTimer?.stop()
+            revealTimer = null
+            finishInitialLoad()
+        }.apply { isRepeats = false; start() }
+    }
+
+    private fun finishInitialLoad() {
+        if (loaded || disposed) return
+        skeleton.stopAnimation()
+        service.initialize()
+        loaded = true
         refresh()
+        rootLayout.show(rootPanel, CARD_CONTENT)
+        rootPanel.revalidate()
+        rootPanel.repaint()
     }
 
     // --- layout ---------------------------------------------------------------
 
-    private fun buildUi(): JComponent {
+    private fun buildContent(): JComponent {
         val column = ScrollableColumn().apply { border = JBUI.Borders.empty(10) }
         column.add(buildHeader())
         column.add(buildWelcome())
+        column.add(modeSwitcher)
         column.add(buildTimerCard())
         column.add(section("goal", "Daily goal", buildGoalBody()))
         column.add(section("stats", "Statistics", buildStatsBody()))
@@ -172,6 +259,13 @@ class DashboardPanel(private val project: Project) : Disposable {
     }
 
     private fun buildTimerCard(): JComponent {
+        timerDeck.add(buildPomodoroPane(), DashboardTab.POMODORO.name)
+        timerDeck.add(buildStopwatchPane(), DashboardTab.STOPWATCH.name)
+        timerDeckLayout.show(timerDeck, service.activeTab.name)
+        return RoundedCard().apply { add(timerDeck, BorderLayout.CENTER) }
+    }
+
+    private fun buildPomodoroPane(): JComponent {
         val tabs = JPanel(GridLayout(1, 3, JBUI.scale(4), 0)).apply { isOpaque = false }
         val group = ButtonGroup()
         modeButtons.forEach { (mode, button) ->
@@ -181,12 +275,7 @@ class DashboardPanel(private val project: Project) : Disposable {
             button.addActionListener { if (!updating) ModeSwitcher.switchTo(project, mode) }
         }
 
-        toggleButton.font = toggleButton.font.deriveFont(Font.BOLD)
-        // Keep the button width stable while its label changes between Start, Pause and Resume.
-        toggleButton.text = "Resume"
-        val toggleSize = toggleButton.preferredSize
-        toggleButton.text = "Start"
-        toggleButton.preferredSize = toggleSize
+        stabilizeToggleButton(toggleButton)
         toggleButton.addActionListener { service.toggle() }
         resetButton.accessibleContext.accessibleName = "Reset timer"
         resetButton.addActionListener { service.reset() }
@@ -196,7 +285,7 @@ class DashboardPanel(private val project: Project) : Disposable {
             add(resetButton)
         }
 
-        val body = JPanel(VerticalFlowLayout(VerticalFlowLayout.TOP, 0, JBUI.scale(8), true, false)).apply {
+        return JPanel(VerticalFlowLayout(VerticalFlowLayout.TOP, 0, JBUI.scale(8), true, false)).apply {
             isOpaque = false
             add(tabs)
             add(JPanel(FlowLayout(FlowLayout.CENTER, 0, 0)).apply { isOpaque = false; add(ring) })
@@ -204,7 +293,74 @@ class DashboardPanel(private val project: Project) : Disposable {
             add(controls)
             add(dots)
         }
-        return RoundedCard().apply { add(body, BorderLayout.CENTER) }
+    }
+
+    private fun buildStopwatchPane(): JComponent {
+        val header = JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(stopwatchHeaderLeft, BorderLayout.WEST)
+            add(stopwatchHeaderRight, BorderLayout.EAST)
+        }
+
+        stabilizeToggleButton(stopwatchToggleButton)
+        stopwatchToggleButton.addActionListener { service.toggleStopwatch() }
+
+        stopwatchLapButton.accessibleContext.accessibleName = "Record lap"
+        stopwatchLapButton.toolTipText = "Record a lap split"
+        stopwatchLapButton.addActionListener { service.lapStopwatch() }
+
+        stopwatchSaveButton.accessibleContext.accessibleName = "Save stopwatch session to focus stats"
+        stopwatchSaveButton.toolTipText = "Log elapsed time to today\u2019s focus goal (1m minimum)"
+        stopwatchSaveButton.addActionListener { service.saveStopwatchSession() }
+
+        stopwatchResetButton.accessibleContext.accessibleName = "Reset stopwatch"
+        stopwatchResetButton.addActionListener { onResetStopwatch() }
+
+        val primaryControls = JPanel(FlowLayout(FlowLayout.CENTER, JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(stopwatchToggleButton)
+            add(stopwatchLapButton)
+        }
+        val secondaryControls = JPanel(FlowLayout(FlowLayout.CENTER, JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(stopwatchSaveButton)
+            add(stopwatchResetButton)
+        }
+
+        return JPanel(VerticalFlowLayout(VerticalFlowLayout.TOP, 0, JBUI.scale(8), true, false)).apply {
+            isOpaque = false
+            add(header)
+            add(JPanel(FlowLayout(FlowLayout.CENTER, 0, 0)).apply { isOpaque = false; add(stopwatchRing) })
+            add(stopwatchStatus)
+            add(primaryControls)
+            add(secondaryControls)
+            add(lapsScroll)
+        }
+    }
+
+    private fun onResetStopwatch() {
+        val snap = service.stopwatchSnapshot()
+        if (snap.canSave) {
+            val confirmed = MessageDialogBuilder
+                .yesNo(
+                    "Reset Stopwatch",
+                    "You have ${TimeUtil.formatDuration(snap.elapsedMs)} unsaved. Reset without logging this session?",
+                )
+                .yesText("Reset")
+                .noText("Cancel")
+                .ask(project)
+            if (!confirmed) return
+        }
+        service.resetStopwatch()
+    }
+
+    private fun stabilizeToggleButton(button: JButton) {
+        button.font = button.font.deriveFont(Font.BOLD)
+        // Keep the button width stable while its label changes between Start, Pause and Resume.
+        button.text = "Resume"
+        val toggleSize = button.preferredSize
+        button.text = "Start"
+        button.preferredSize = toggleSize
     }
 
     private fun section(id: String, title: String, body: JComponent): JComponent =
@@ -290,7 +446,7 @@ class DashboardPanel(private val project: Project) : Disposable {
     // --- rendering -------------------------------------------------------------
 
     fun refresh() {
-        if (!component.isShowing && component.parent != null) return // re-rendered when shown again
+        if (!loaded || (!component.isShowing && component.parent != null)) return
         val now = System.currentTimeMillis()
         val vm = ViewModelBuilder.build(
             now = now,
@@ -310,13 +466,22 @@ class DashboardPanel(private val project: Project) : Disposable {
 
     private fun render(vm: com.codesprint.ide.core.ViewModel) {
         val t = vm.timer
-        val running = t.status == TimerStatus.RUNNING
-        val paused = t.status == TimerStatus.PAUSED
-        val clock = TimeUtil.formatClock(t.remainingMs)
+        val sw = service.stopwatchSnapshot()
+        val activeTab = service.activeTab
 
         greeting.text = vm.greeting
         welcomeSub.text = vm.welcome
 
+        // Segmented switcher (Stopwatch | Pomodoro) + subtle active background badges
+        modeSwitcher.selected = activeTab
+        modeSwitcher.setRunningBadge(DashboardTab.STOPWATCH, activeTab != DashboardTab.STOPWATCH && sw.status == TimerStatus.RUNNING)
+        modeSwitcher.setRunningBadge(DashboardTab.POMODORO, activeTab != DashboardTab.POMODORO && t.status == TimerStatus.RUNNING)
+        timerDeckLayout.show(timerDeck, activeTab.name)
+
+        // Pomodoro card
+        val running = t.status == TimerStatus.RUNNING
+        val paused = t.status == TimerStatus.PAUSED
+        val clock = TimeUtil.formatClock(t.remainingMs)
         modeButtons.forEach { (mode, button) -> button.isSelected = mode == t.mode }
         ring.progress = t.progress
         ring.timeText = clock
@@ -328,6 +493,25 @@ class DashboardPanel(private val project: Project) : Disposable {
         resetButton.isEnabled = t.status != TimerStatus.IDLE
         dots.update(t.cycleDone, t.cycleLength)
 
+        // Stopwatch card
+        val swRunning = sw.status == TimerStatus.RUNNING
+        val swPaused = sw.status == TimerStatus.PAUSED
+        val swClock = TimeUtil.formatStopwatch(sw.elapsedMs)
+        stopwatchHeaderLeft.text = if (sw.laps.isEmpty()) "Elapsed time" else "Lap ${sw.laps.last().index + 1}"
+        stopwatchHeaderRight.text = if (sw.laps.isEmpty()) "" else "+${TimeUtil.formatStopwatch(sw.currentLapMs)}"
+        stopwatchRing.progress = sw.progress
+        stopwatchRing.timeText = swClock
+        stopwatchRing.subText = if (sw.canSave) "Ready to save" else "Stopwatch"
+        stopwatchRing.accessibleContext.accessibleName = "Stopwatch, $swClock elapsed"
+        stopwatchStatus.text = if (swRunning) "Running" else if (swPaused) "Paused" else "Ready to start"
+        stopwatchToggleButton.text = if (swRunning) "Pause" else if (swPaused) "Resume" else "Start"
+        stopwatchToggleButton.icon = if (swRunning) AllIcons.Actions.Pause else AllIcons.Actions.Execute
+        stopwatchLapButton.isEnabled = sw.status != TimerStatus.IDLE && sw.currentLapMs > 0L
+        stopwatchSaveButton.isEnabled = sw.canSave
+        stopwatchResetButton.isEnabled = sw.status != TimerStatus.IDLE
+        renderLaps(sw.laps)
+
+        // Goal
         val goal = vm.goal
         goalDone.text = TimeUtil.formatDuration(goal.todayMs)
         goalTarget.text = "of ${TimeUtil.formatDuration(goal.goalMs)}"
@@ -340,6 +524,7 @@ class DashboardPanel(private val project: Project) : Disposable {
             goalSpinner.value = vm.settings.dailyGoalMinutes
         }
 
+        // Stats
         val s = vm.stats
         statValues["Today"]!!.text = TimeUtil.formatDuration(s.todayFocusMs)
         statValues["Sessions"]!!.text = s.totalSessions.toString()
@@ -355,7 +540,56 @@ class DashboardPanel(private val project: Project) : Disposable {
         quoteText.text = vm.message
     }
 
+    private fun renderLaps(laps: List<StopwatchLap>) {
+        if (laps == lastLaps) return
+        lastLaps = laps
+        val visibilityChanged = lapsScroll.isVisible != laps.isNotEmpty()
+        lapsContainer.removeAll()
+        lapsScroll.isVisible = laps.isNotEmpty()
+        if (laps.isEmpty()) {
+            lapsContainer.revalidate()
+            lapsContainer.repaint()
+            if (visibilityChanged) {
+                lapsScroll.parent?.revalidate()
+                lapsScroll.parent?.repaint()
+            }
+            return
+        }
+        laps.asReversed().forEach { lap ->
+            val row = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                border = JBUI.Borders.empty(2, 4)
+                add(mutedLabel("#${lap.index}"), BorderLayout.WEST)
+                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
+                    isOpaque = false
+                    add(mutedLabel("+${TimeUtil.formatStopwatch(lap.lapMs)}"))
+                    add(JBLabel(TimeUtil.formatStopwatch(lap.totalMs)).apply {
+                        font = JBUI.Fonts.smallFont().deriveFont(Font.BOLD)
+                    })
+                }, BorderLayout.EAST)
+            }
+            lapsContainer.add(row)
+        }
+        lapsContainer.revalidate()
+        lapsContainer.repaint()
+        if (visibilityChanged) {
+            lapsScroll.parent?.revalidate()
+            lapsScroll.parent?.repaint()
+        }
+    }
+
     private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
-    override fun dispose() = Unit
+    override fun dispose() {
+        disposed = true
+        revealTimer?.stop()
+        revealTimer = null
+        skeleton.stopAnimation()
+    }
+
+    companion object {
+        private const val CARD_SKELETON = "skeleton"
+        private const val CARD_CONTENT = "content"
+        private const val INITIAL_SKELETON_MS = 450
+    }
 }

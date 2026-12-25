@@ -39,6 +39,15 @@ object TimeUtil {
         return "%02d:%02d".format(total / 60, total % 60)
     }
 
+    /** Elapsed stopwatch readout: mm:ss under one hour, h:mm:ss at one hour and above. */
+    fun formatStopwatch(ms: Long): String {
+        val total = maxOf(0L, ms / 1000)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
     /** Compact duration such as "1h 15m", "45m" or "2h". */
     fun formatDuration(ms: Long): String {
         val minutes = maxOf(0L, Math.round(ms.toDouble() / MINUTE_MS))

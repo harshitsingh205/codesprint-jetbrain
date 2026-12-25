@@ -10,8 +10,9 @@ Everything is stored locally. There is no account, no backend and no telemetry, 
 
 ## Features
 
-- **Focus timer** - 25 minute focus sessions, 5 minute short breaks and 15 minute long breaks, all configurable. Start, pause, resume, reset and switch between session types.
-- **Accurate and reliable** - the timer is calculated from timestamps, so it keeps counting while you switch files, close the tool window or restart the IDE. A session that finishes while the IDE is closed is credited correctly the next time it opens.
+- **Stopwatch & Pomodoro modes** - switch right below the greeting between a full-featured Stopwatch (start, pause, resume, reset, lap splits, and save sessions to today's stats) and a Pomodoro focus timer (25m / 5m / 15m, all configurable).
+- **Accurate and reliable** - both timers are calculated from timestamps, so they keep counting while you switch files, close the tool window or restart the IDE. A Pomodoro session that finishes while the IDE is closed is credited correctly the next time it opens.
+- **Loading skeleton UI** - smooth, theme-aware shimmer skeleton while the dashboard initializes.
 - **Daily goal** - choose a target with presets (30m, 1h, 2h, 3h) or a custom value and track completed focus time.
 - **Statistics** - today's focus time, completed sessions, weekly focus time, goal completion, current streak and longest streak. Only completed focus sessions count; abandoned or reset sessions never do.
 - **Weekly overview** - a seven day chart; hover a bar for the exact time.

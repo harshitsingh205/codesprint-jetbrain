@@ -1,5 +1,6 @@
 package com.codesprint.ide.ui
 
+import com.codesprint.ide.core.DashboardTab
 import com.codesprint.ide.core.TimeUtil
 import com.codesprint.ide.core.TimerStatus
 import com.codesprint.ide.service.TimerService
@@ -42,7 +43,24 @@ private class CodeSprintStatusBarWidget : StatusBarWidget, StatusBarWidget.TextP
         statusBar = null
     }
 
+    private fun showingStopwatch(): Boolean {
+        val sw = service.stopwatchStatus
+        val pm = service.status
+        return (service.activeTab == DashboardTab.STOPWATCH && sw != TimerStatus.IDLE) ||
+            (pm == TimerStatus.IDLE && sw != TimerStatus.IDLE) ||
+            (pm == TimerStatus.IDLE && sw == TimerStatus.IDLE && service.activeTab == DashboardTab.STOPWATCH)
+    }
+
     override fun getText(): String {
+        if (showingStopwatch()) {
+            val s = service.stopwatchSnapshot()
+            val clock = TimeUtil.formatStopwatch(s.elapsedMs)
+            return when (s.status) {
+                TimerStatus.RUNNING -> "$clock Stopwatch"
+                TimerStatus.PAUSED -> "$clock Paused"
+                TimerStatus.IDLE -> "CodeSprint"
+            }
+        }
         val t = service.snapshot()
         val clock = TimeUtil.formatClock(t.remainingMs)
         return when (t.status) {
@@ -53,6 +71,14 @@ private class CodeSprintStatusBarWidget : StatusBarWidget, StatusBarWidget.TextP
     }
 
     override fun getTooltipText(): String {
+        if (showingStopwatch()) {
+            val s = service.stopwatchSnapshot()
+            return when (s.status) {
+                TimerStatus.RUNNING -> "CodeSprint: Stopwatch running (${TimeUtil.formatStopwatch(s.elapsedMs)}). Click to pause."
+                TimerStatus.PAUSED -> "CodeSprint: Stopwatch paused (${TimeUtil.formatStopwatch(s.elapsedMs)}). Click to resume."
+                TimerStatus.IDLE -> "CodeSprint: Stopwatch ready. Click to start."
+            }
+        }
         val t = service.snapshot()
         val clock = TimeUtil.formatClock(t.remainingMs)
         return when (t.status) {
@@ -64,5 +90,7 @@ private class CodeSprintStatusBarWidget : StatusBarWidget, StatusBarWidget.TextP
 
     override fun getAlignment(): Float = Component.CENTER_ALIGNMENT
 
-    override fun getClickConsumer(): Consumer<MouseEvent> = Consumer { service.toggle() }
+    override fun getClickConsumer(): Consumer<MouseEvent> = Consumer {
+        if (showingStopwatch()) service.toggleStopwatch() else service.toggle()
+    }
 }

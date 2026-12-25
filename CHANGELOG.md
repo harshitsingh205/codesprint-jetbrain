@@ -2,6 +2,14 @@
 
 All notable changes to CodeSprint for JetBrains IDEs are documented here.
 
+## 1.1.0
+
+- Added a timestamp-based Stopwatch mode alongside Pomodoro, accessible from a modern segmented switcher directly below the greeting.
+- Stopwatch supports start, pause, resume, reset (with confirmation when unsaved time exists), lap recording with split and total times, and saving elapsed sessions (1m minimum) directly to today's focus goal, statistics, weekly chart, and streaks.
+- Added a subtle running indicator dot on the inactive mode tab and full status bar / Tools menu support for both Stopwatch and Pomodoro.
+- Stopwatch state, laps, and selected mode are persisted locally and survive IDE restarts seamlessly.
+- Added a smooth, theme-aware shimmer loading skeleton UI matching the dashboard layout during initial tool window load.
+
 ## 1.0.2
 
 - Replaced deprecated SimpleListCellRenderer with modern Kotlin UI DSL textListCellRenderer for full forward compatibility with future IntelliJ releases.

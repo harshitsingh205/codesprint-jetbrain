@@ -1,10 +1,13 @@
 package com.codesprint.ide.state
 
 import com.codesprint.ide.core.CompletedSession
+import com.codesprint.ide.core.DashboardTab
 import com.codesprint.ide.core.EngineConfig
 import com.codesprint.ide.core.History
 import com.codesprint.ide.core.HistoryBean
 import com.codesprint.ide.core.StorageCodec
+import com.codesprint.ide.core.StopwatchBean
+import com.codesprint.ide.core.StopwatchState
 import com.codesprint.ide.core.TimerBean
 import com.codesprint.ide.core.TimerState
 import com.intellij.openapi.components.PersistentStateComponent
@@ -26,11 +29,15 @@ class CodeSprintData : PersistentStateComponent<CodeSprintData.Bean> {
 
     class Bean {
         var timer: TimerBean? = null
+        var stopwatch: StopwatchBean? = null
+        var activeTab: String = DashboardTab.POMODORO.name
         var history: HistoryBean = HistoryBean()
         var collapsed: MutableList<String> = mutableListOf()
     }
 
     private var timerBean: TimerBean? = null
+    private var stopwatchBean: StopwatchBean? = null
+    private var activeTabCache: DashboardTab = DashboardTab.POMODORO
     private var historyCache: History = History()
     private val collapsedIds: MutableSet<String> = linkedSetOf()
 
@@ -39,12 +46,16 @@ class CodeSprintData : PersistentStateComponent<CodeSprintData.Bean> {
 
     override fun getState(): Bean = Bean().also {
         it.timer = timerBean
+        it.stopwatch = stopwatchBean
+        it.activeTab = activeTabCache.name
         it.history = StorageCodec.historyToBean(historyCache)
         it.collapsed = collapsedIds.toMutableList()
     }
 
     override fun loadState(state: Bean) {
         timerBean = state.timer
+        stopwatchBean = state.stopwatch
+        activeTabCache = StorageCodec.restoreTab(state.activeTab)
         historyCache = StorageCodec.restoreHistory(state.history)
         collapsedIds.clear()
         collapsedIds.addAll(state.collapsed)
@@ -54,6 +65,18 @@ class CodeSprintData : PersistentStateComponent<CodeSprintData.Bean> {
 
     fun saveTimer(state: TimerState) {
         timerBean = TimerBean.from(state)
+    }
+
+    fun loadStopwatch(now: Long): StopwatchState? = StorageCodec.restoreStopwatch(stopwatchBean, now)
+
+    fun saveStopwatch(state: StopwatchState) {
+        stopwatchBean = StopwatchBean.from(state)
+    }
+
+    fun getActiveTab(): DashboardTab = activeTabCache
+
+    fun setActiveTab(tab: DashboardTab) {
+        activeTabCache = tab
     }
 
     /** Persists a completed session. Returns false when it was already recorded. */
@@ -67,6 +90,7 @@ class CodeSprintData : PersistentStateComponent<CodeSprintData.Bean> {
 
     fun clearAll() {
         timerBean = null
+        stopwatchBean = null
         historyCache = History()
         collapsedIds.clear()
     }

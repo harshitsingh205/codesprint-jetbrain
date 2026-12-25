@@ -5,17 +5,18 @@
 
     <description><![CDATA[
         <p><b>CodeSprint</b> is a lightweight productivity companion for students and professional developers.
-        It lives in a tool window and helps you build a consistent coding habit with a Pomodoro focus timer,
+        It lives in a tool window and helps you build a consistent coding habit with a Stopwatch and Pomodoro focus timer,
         daily goals, streak tracking and simple statistics. Works in Android Studio and every IntelliJ-based IDE.</p>
         <p><i>Focus. Code. Improve.</i></p>
 
         <h3>Features</h3>
         <ul>
-            <li><b>Focus timer</b>: 25 minute focus sessions, 5 minute short breaks and 15 minute long breaks, all configurable.
-                Start, pause, resume, reset and switch session type.</li>
-            <li><b>Accurate and reliable</b>: the timer is calculated from timestamps, so it keeps counting while you switch
-                files, close the tool window or restart the IDE. A session that finishes while the IDE is closed is credited
+            <li><b>Stopwatch &amp; Pomodoro switcher</b>: seamlessly toggle between a full-featured Stopwatch (with lap splits
+                and save-to-stats) and a Pomodoro focus timer (25m / 5m / 15m, all configurable).</li>
+            <li><b>Accurate and reliable</b>: both timers are calculated from timestamps, so they keep counting while you switch
+                files, close the tool window or restart the IDE. A Pomodoro session that finishes while the IDE is closed is credited
                 the next time it opens.</li>
+            <li><b>Loading skeleton UI</b>: smooth, theme-aware shimmer skeleton while the dashboard initializes.</li>
             <li><b>Daily goal</b>: pick a target with presets (30m, 1h, 2h, 3h) or a custom value and track your progress.</li>
             <li><b>Statistics</b>: today's focus time, completed sessions, weekly focus time, goal completion, current streak
                 and longest streak.</li>

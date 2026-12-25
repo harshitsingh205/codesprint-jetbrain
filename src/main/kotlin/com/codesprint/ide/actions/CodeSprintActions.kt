@@ -1,5 +1,6 @@
 package com.codesprint.ide.actions
 
+import com.codesprint.ide.core.DashboardTab
 import com.codesprint.ide.core.SessionMode
 import com.codesprint.ide.core.TimerStatus
 import com.codesprint.ide.service.MotivationService
@@ -29,34 +30,50 @@ abstract class CodeSprintAction : AnAction(), DumbAware {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 }
 
-/** An action that is only enabled and visible while the timer is in one of [statuses]. */
+private fun activeStatus(): TimerStatus {
+    val service = TimerService.getInstance()
+    return if (service.activeTab == DashboardTab.STOPWATCH) service.stopwatchStatus else service.status
+}
+
+/** An action that is only enabled and visible while the active timer is in one of [statuses]. */
 abstract class TimerStatusAction(private val statuses: Set<TimerStatus>) : CodeSprintAction() {
     override fun update(e: AnActionEvent) {
-        val enabled = TimerService.getInstance().status in statuses
-        e.presentation.isEnabledAndVisible = enabled
+        e.presentation.isEnabledAndVisible = activeStatus() in statuses
     }
 }
 
 class StartTimerAction : TimerStatusAction(setOf(TimerStatus.IDLE)) {
-    override fun actionPerformed(e: AnActionEvent) = TimerService.getInstance().start()
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = TimerService.getInstance()
+        if (service.activeTab == DashboardTab.STOPWATCH) service.startStopwatch() else service.start()
+    }
 }
 
 class PauseTimerAction : TimerStatusAction(setOf(TimerStatus.RUNNING)) {
-    override fun actionPerformed(e: AnActionEvent) = TimerService.getInstance().pause()
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = TimerService.getInstance()
+        if (service.activeTab == DashboardTab.STOPWATCH) service.pauseStopwatch() else service.pause()
+    }
 }
 
 class ResumeTimerAction : TimerStatusAction(setOf(TimerStatus.PAUSED)) {
-    override fun actionPerformed(e: AnActionEvent) = TimerService.getInstance().resume()
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = TimerService.getInstance()
+        if (service.activeTab == DashboardTab.STOPWATCH) service.resumeStopwatch() else service.resume()
+    }
 }
 
 class ResetTimerAction : TimerStatusAction(setOf(TimerStatus.RUNNING, TimerStatus.PAUSED)) {
-    override fun actionPerformed(e: AnActionEvent) = TimerService.getInstance().reset()
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = TimerService.getInstance()
+        if (service.activeTab == DashboardTab.STOPWATCH) service.resetStopwatch() else service.reset()
+    }
 }
 
 /** One action for a shortcut or toolbar button: starts, pauses or resumes depending on the state. */
 class ToggleTimerAction : CodeSprintAction() {
     override fun update(e: AnActionEvent) {
-        val (text, icon) = when (TimerService.getInstance().status) {
+        val (text, icon) = when (activeStatus()) {
             TimerStatus.RUNNING -> "Pause Timer" to AllIcons.Actions.Pause
             TimerStatus.PAUSED -> "Resume Timer" to AllIcons.Actions.Execute
             TimerStatus.IDLE -> "Start Timer" to AllIcons.Actions.Execute
@@ -65,7 +82,10 @@ class ToggleTimerAction : CodeSprintAction() {
         e.presentation.icon = icon
     }
 
-    override fun actionPerformed(e: AnActionEvent) = TimerService.getInstance().toggle()
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = TimerService.getInstance()
+        if (service.activeTab == DashboardTab.STOPWATCH) service.toggleStopwatch() else service.toggle()
+    }
 }
 
 class SwitchSessionTypeAction : CodeSprintAction() {
