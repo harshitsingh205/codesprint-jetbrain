@@ -127,9 +127,14 @@ class StopwatchEngineTest {
     fun `clock moving backwards never subtracts time`() {
         val sw = stopwatch()
         sw.start()
-        clock.advance(30_000)
         clock.advance(-5 * MIN)
-        assertEquals(30_000, sw.elapsedMs())
+        assertEquals(0L, sw.elapsedMs())
+
+        clock.advance(5 * MIN + 30_000)
+        assertTrue(sw.pause())
+        assertTrue(sw.resume())
+        clock.advance(-2 * MIN)
+        assertEquals(30_000L, sw.elapsedMs())
     }
 
     @Test
